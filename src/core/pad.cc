@@ -734,6 +734,11 @@ bool PCSX::Pads::migrateControllerBindings(json& pad) {
 
 void PadsImpl::init() {
     s_pads = this;
+    if (PCSX::g_system->getArgs().isHeadless()) {  // agent-qa: no host controllers (getButtons)
+        reset();
+        map();
+        return;
+    }
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) {
         PCSX::g_system->log(PCSX::LogClass::UI, "SDL_InitSubSystem(SDL_INIT_GAMEPAD) failed: %s\n", SDL_GetError());
     }
@@ -752,7 +757,7 @@ void PadsImpl::shutdown() {
             g = nullptr;
         }
     }
-    SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
+    if (!PCSX::g_system->getArgs().isHeadless()) SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
     s_pads = nullptr;
 }
 
@@ -994,6 +999,13 @@ void PadsImpl::Pad::getButtons() {
         pad.buttonStatus = 0xffff;
         pad.leftJoyX = pad.rightJoyX = pad.leftJoyY = pad.rightJoyY = 0x80;
         applyRumble(false);  // an unplugged pad is a silent one
+        return;
+    }
+    // agent-qa: -headless pads hear only Lua (overrides on top of this): the no-host-gamepad result, with no SDL
+    // event pump per read and no host controller leaking into a scripted run.
+    if (PCSX::g_system->getArgs().isHeadless()) {
+        pad.buttonStatus = 0xffff;
+        pad.leftJoyX = pad.rightJoyX = pad.leftJoyY = pad.rightJoyY = 0x80;
         return;
     }
 

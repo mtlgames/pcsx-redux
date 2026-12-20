@@ -98,6 +98,17 @@ static bool isHeadless(int argc, char **argv) {
     return false;
 }
 
+// agent-qa: -headless (QA runs) starts no crash reporter: no crashpad_handler process, no reports upstream.
+static bool isQAHeadless(int argc, char **argv) {
+    for (int i = 1; i < argc; i++) {
+        if (!argv[i] || *argv[i] != '-') continue;
+        const char *arg = argv[i];
+        while (*arg == '-') arg++;
+        if (!strcmp(arg, "headless")) return true;
+    }
+    return false;
+}
+
 #if defined(_WIN32) || defined(_WIN64)
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -119,8 +130,6 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance
     char **argv;
     int argc;
 
-    setupSentry();
-
     argvw = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (!argvw) return -1;
     argv = (char **)calloc(argc + 1, sizeof(*argv));
@@ -140,6 +149,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance, _In_opt_ HINSTANCE hPrevInstance
     }
     argv[argc] = nullptr;
     LocalFree(argvw);
+    if (!isQAHeadless(argc, argv)) setupSentry();
 
     auto [r, errorMsg] = loopMain(argc, argv);
 
