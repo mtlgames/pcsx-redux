@@ -45,6 +45,9 @@ constexpr Option c_options[] = {
     {"version", Kind::Switch, "Print the version information as json and exit."},
     {"dumpproto", Kind::Switch, "Print the save state protobuf schema and exit."},
 
+    {"headless", Kind::Switch,
+     "agent-qa: no audio device, the SPU mixed on the emulation thread, no speed limit. For scripted runs "
+     "with -no-ui."},
     {"no-ui", Kind::Switch, "Run without the graphical interface. Implies -stdout and -lua_stdout."},
     {"cli", Kind::Switch, "Same as -no-ui, and also implies -safe."},
     {"stdout", Kind::Switch, "Print the logs to stdout."},

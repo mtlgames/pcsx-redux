@@ -493,6 +493,10 @@ void PCSX::SPU::impl::publishHorizon(uint64_t cycle) {
 
 void PCSX::SPU::impl::catchUp(uint64_t cycle) {
     publishHorizon(cycle);
+    if (m_headless) {
+        mixTo(sampleAfter(cycle));
+        return;
+    }
     if (!m_mixerRunning.load()) return;
     const uint64_t target = sampleAfter(cycle);
     auto done = [this, target]() {
@@ -526,7 +530,7 @@ void PCSX::SPU::impl::pushEvent(uint64_t cycle, uint32_t reg, uint16_t value) {
     const uint64_t pushed = m_eventsPushed.load(std::memory_order_relaxed);
     if (pushed - m_eventsApplied.load() >= kEventQueueSize) {
         // Full. Running the mixer up to here applies everything queued.
-        if (m_mixerRunning.load()) {
+        if (m_mixerRunning.load() || m_headless) {
             catchUp(cycle);
         } else {
             drainEventsNow();
@@ -1005,6 +1009,32 @@ bool PCSX::SPU::impl::open() { return openWith(true); }
 
 // Called by a host that mixes on its own thread, instead of open().
 bool PCSX::SPU::impl::openSynchronous() { return openWith(false); }
+
+bool PCSX::SPU::impl::openHeadless() {
+    m_headless = true;
+    return openWith(false);
+}
+
+// MainThread's loop up to sample target on the calling thread, for -headless; the output is dropped.
+// Like MainThread, it applies the writes due at the sample it stops on.
+void PCSX::SPU::impl::mixTo(uint64_t target) {
+    while (true) {
+        applyDueEvents();
+        if (m_mixPos >= target) break;
+        uint64_t n = std::min<uint64_t>(NSSIZE, target - m_mixPos);
+        const uint64_t applied = m_eventsApplied.load(std::memory_order_relaxed);
+        if (applied != m_eventsPushed.load(std::memory_order_acquire)) {
+            // End the chunk where the next queued write comes due.
+            const uint64_t next = m_events[applied & (kEventQueueSize - 1)].sample;
+            n = next > m_mixPos ? std::min(n, next - m_mixPos) : 0;
+        }
+        if (n == 0) continue;
+        mixChunk(static_cast<int>(n));
+        m_mixPos += n;
+        pS = (int16_t *)spuBuffer;
+    }
+    m_mixedSamples.store(m_mixPos);
+}
 
 bool PCSX::SPU::impl::openWith(bool startThread) {
     // Guard against a redundant open.

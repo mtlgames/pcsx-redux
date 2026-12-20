@@ -44,6 +44,10 @@ class SPUInterface {
 
     void interrupt();
     virtual bool open() = 0;
+    // agent-qa: open() for -headless: no mixer thread or audio device; the CPU thread mixes (discarding
+    // the output) as the emulated clock moves and before any read of SPU state.
+    virtual bool openHeadless() { return open(); }
+    bool isHeadless() const { return m_headless; }
     virtual long init(void) = 0;
     virtual long shutdown(void) = 0;
     virtual long close(void) = 0;
@@ -111,6 +115,9 @@ class SPUInterface {
 
   protected:
     void scheduleInterrupt();
+
+  protected:
+    bool m_headless = false;
 };
 
 }  // namespace PCSX

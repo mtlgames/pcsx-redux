@@ -203,7 +203,7 @@ void PCSX::Counters::update() {
     // possibly blocking on the audio device below.
     g_emulator->m_spu->advanceTo(cycle);
 
-    {
+    if (!g_emulator->m_spu->isHeadless()) {  // agent-qa: -headless runs unpaced
         uint64_t prev = g_emulator->m_cpu->m_regs.previousCycles;
         uint64_t diff = cycle - prev;
         // Map elapsed CPU cycles to the realtime (1:1 emulated:hardware) audio-frame target. Emulation

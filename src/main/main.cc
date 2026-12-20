@@ -549,7 +549,11 @@ runner.init({
         fmt::print(stderr, "The OpenGL GPU needs the graphical interface; using the software GPU.\n");
         emuSettings.get<PCSX::Emulator::SettingHardwareRenderer>() = false;
     }
-    emulator->m_spu->open();
+    if (args.has("headless")) {
+        emulator->m_spu->openHeadless();
+    } else {
+        emulator->m_spu->open();
+    }
     emulator->init();
     emulator->m_gpu->init(s_ui);
     emulator->m_gpu->setDither(emuSettings.get<PCSX::Emulator::SettingDither>());

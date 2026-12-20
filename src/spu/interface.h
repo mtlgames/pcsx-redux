@@ -174,7 +174,11 @@ class impl final : public SPUInterface {
         const uint32_t period = m_audioOut.getPeriodFrames();
         return period ? period : 1024;
     }
-    void advanceTo(uint64_t cycle) override { publishHorizon(cycle); }
+    void advanceTo(uint64_t cycle) override {
+        publishHorizon(cycle);
+        // agent-qa -headless: mix once a whole batch is due, as the mixer thread does.
+        if (m_headless && sampleAfter(cycle) >= m_mixPos + NSSIZE) mixTo(sampleAfter(cycle));
+    }
 
     // Embedding. A host that mixes on its own thread opens the SPU with openSynchronous()
     // instead of open(): the same state, but no mixer thread, and nothing goes to the audio
@@ -184,6 +188,7 @@ class impl final : public SPUInterface {
     // write at cycle (n - 1) * 768 takes effect at sample n. CPU reads do not wait for the
     // mixer in this mode (catchUp is a no-op); the host is the mixer.
     bool openSynchronous();
+    bool openHeadless() override;
     // Applies the queued writes as they come due and mixes the next `frames` samples into
     // `out`, as interleaved stereo (2 * frames values). The CPU side is then considered to be
     // at the last sample mixed. Only after openSynchronous(). In this mode the host is both
@@ -320,6 +325,8 @@ class impl final : public SPUInterface {
     // CPU thread. Returns once every sample up to `cycle` is mixed and every queued write
     // applied. A no-op while the mixer thread is not running.
     void catchUp(uint64_t cycle);
+    // agent-qa -headless: mixes on this thread up to sample target, applying the writes due, output dropped.
+    void mixTo(uint64_t target);
     // CPU thread. Stops the mixer, applies whatever is queued, and restarts it at `cycle`.
     void resync(uint64_t cycle);
     void pushEvent(uint64_t cycle, uint32_t reg, uint16_t value);

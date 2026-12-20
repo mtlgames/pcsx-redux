@@ -71,6 +71,7 @@ PCSX::SPU::SDLAudio::SDLAudio(PCSX::SPU::SettingsType& settings)
 }
 
 void PCSX::SPU::SDLAudio::init(bool safe) {
+    if (g_system->getArgs().isHeadless()) return;  // agent-qa: no audio device
     // Pick the audio driver. SDL_HINT_AUDIO_DRIVER must be set before SDL_InitSubSystem.
     if (safe) {
         SDL_SetHint(SDL_HINT_AUDIO_DRIVER, "dummy");

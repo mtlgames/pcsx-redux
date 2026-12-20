@@ -39,6 +39,8 @@ class Arguments {
     // Returns true if stdout should be enabled.
     // Enabled with the flags -stdout (but not when -tui is used), -no-ui, or -cli.
     bool isStdoutEnabled() const { return m_stdoutEnabled; }
+    // agent-qa: -headless, scripted runs: no audio device, SPU mixed on the CPU thread, no pacing.
+    bool isHeadless() const { return m_headless; }
 
     // Returns true if Lua should be displaying its console output to stdout.
     // Enabled with the flags -lua_stdout, -no-ui, or -cli, but never with -tui.
@@ -92,6 +94,7 @@ class Arguments {
   private:
     std::string m_portablePath = "";
     bool m_luaStdoutEnabled = false;
+    bool m_headless = false;
     bool m_tuiEnabled = false;
     bool m_stdoutEnabled = false;
     bool m_guiLogsEnabled = true;

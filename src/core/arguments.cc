@@ -33,6 +33,7 @@ PCSX::Arguments::Arguments(const PCSX::CommandLine& args) {
         m_luaStdoutEnabled = false;
     }
     if (args.has("no-ui") || args.has("cli")) m_stdoutEnabled = true;
+    if (args.has("headless")) m_headless = true;
     if (args.has("testmode") || args.has("no-gui-log")) m_guiLogsEnabled = false;
     if (args.has("testmode")) m_testModeEnabled = true;
     if (args.has("portable")) m_portable = true;
