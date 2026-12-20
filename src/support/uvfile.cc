@@ -33,6 +33,7 @@ SOFTWARE.
 #include <unistd.h>
 #endif
 
+#include <algorithm>
 #include <curl/curl.h>
 #include <uv.h>
 
@@ -638,26 +639,44 @@ ssize_t PCSX::UvFile::readAt(void *dest, size_t size, size_t ptr) {
     // agent-qa: a positional read on this thread. Going through the libuv loop cost two thread hops per
     // CD sector, and the emulation thread spent ~12% of a headless run waiting on them.
     if (m_handle >= 0) {
+        auto osRead = [this](void *to, size_t len, size_t at) -> ssize_t {
 #ifdef _WIN32
-        HANDLE h = reinterpret_cast<HANDLE>(uv_get_osfhandle(m_handle));
-        if (h != INVALID_HANDLE_VALUE) {
+            HANDLE h = reinterpret_cast<HANDLE>(uv_get_osfhandle(m_handle));
+            if (h == INVALID_HANDLE_VALUE) return -1;
             OVERLAPPED ov = {};
-            ov.Offset = static_cast<DWORD>(ptr);
-            ov.OffsetHigh = static_cast<DWORD>(static_cast<uint64_t>(ptr) >> 32);
+            ov.Offset = static_cast<DWORD>(at);
+            ov.OffsetHigh = static_cast<DWORD>(static_cast<uint64_t>(at) >> 32);
             DWORD got = 0;
-            if (ReadFile(h, dest, static_cast<DWORD>(size), &got, &ov)) {
+            if (ReadFile(h, to, static_cast<DWORD>(len), &got, &ov)) {
                 s_dataReadTotal += got;
                 return got;
             }
-            if (GetLastError() == ERROR_HANDLE_EOF) return 0;
-        }
+            return GetLastError() == ERROR_HANDLE_EOF ? 0 : -1;
 #else
-        ssize_t got = pread(m_handle, dest, size, ptr);
-        if (got >= 0) {
-            s_dataReadTotal += got;
+            ssize_t got = pread(m_handle, to, len, at);
+            if (got > 0) s_dataReadTotal += got;
             return got;
-        }
 #endif
+        };
+        // Small reads of a read-only file come from a 64 KB window: one syscall per ~27 CD sectors, not one each.
+        constexpr size_t kWindow = 64 * 1024;
+        if (!writable() && size <= kWindow / 4) {
+            std::lock_guard<std::mutex> lock(m_readAheadMutex);
+            if (ptr < m_readAheadPos || ptr + size > m_readAheadPos + m_readAheadLen) {
+                if (!m_readAhead) m_readAhead.reset(new uint8_t[kWindow]);
+                ssize_t got = osRead(m_readAhead.get(), kWindow, ptr);
+                m_readAheadPos = ptr;
+                m_readAheadLen = got > 0 ? got : 0;
+            }
+            if (ptr >= m_readAheadPos && ptr < m_readAheadPos + m_readAheadLen) {
+                size_t n = std::min(size, m_readAheadPos + m_readAheadLen - ptr);
+                memcpy(dest, m_readAhead.get() + (ptr - m_readAheadPos), n);
+                return n;
+            }
+            // past EOF or a failed read: the direct read below gives the exact result
+        }
+        ssize_t got = osRead(dest, size, ptr);
+        if (got >= 0) return got;
     }
     struct Info {
         std::promise<ssize_t> res;

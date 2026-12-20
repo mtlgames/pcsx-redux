@@ -244,6 +244,10 @@ class UvFile : public File, public UvThreadOp {
     size_t m_ptrW = 0;
     size_t m_size = 0;
     uv_file m_handle = -1;  // ugh
+    // agent-qa: readAt's read-ahead window for read-only files (a CD image is read a sector at a time)
+    std::unique_ptr<uint8_t[]> m_readAhead;
+    size_t m_readAheadPos = 0, m_readAheadLen = 0;
+    std::mutex m_readAheadMutex;
     CURL* m_curlHandle = nullptr;
     uv_buf_t m_cacheBuf;
     uv_fs_t m_cacheReq;
