@@ -12,6 +12,16 @@ command line are unchanged. Commits are prefixed `agent-qa:`.
 - No SPU mixer thread: the SPU is opened synchronous and the emulation thread mixes (output dropped) once a batch
   is due and before any read of SPU state. SPU IRQs no longer depend on host thread timing.
 - No speed limit: the audio-driven pacing in `Counters::update` is skipped.
+- No crash reporter: Sentry and its `crashpad_handler` process aren't started (QA crashes stay off upstream's
+  tracker).
+- Pads hear only Lua: no SDL gamepad subsystem and no event pump per pad read; a host controller can't leak into a
+  scripted run. Lua overrides apply on top of an idle pad, as with no controller plugged in.
+
+## Lua
+
+- `PCSX.GPU.writeScreenShotPNG(path)`: the display as an RGB PNG (15-bit colour expanded `c * 255 / 31`, display
+  off = one black pixel), written by the emulator with zlib level 1. Returns false on a write error. Saves the
+  harness a raw dump plus a conversion pass per shot.
 
 ## Faster for everyone (no switch)
 
@@ -22,6 +32,9 @@ command line are unchanged. Commits are prefixed `agent-qa:`.
   holds.
 - `UvFile::readAt` reads on the calling thread (positional `ReadFile`/`pread`) instead of two thread hops through
   the libuv loop per CD sector.
+- 64 KB read-ahead in `UvFile::readAt` for read-only files: one syscall per ~27 CD sectors instead of one each.
+- SPU voice volume: the fixed-mode test is inline (the out-of-line sweep step was ~5% of a headless run), and an idle
+  voice's sweep advances a whole batch at once.
 - Demand-zero memory (`support/zeroedarray.h`) for the RAM logger (96 MB), CD-ROM logger (5 MB), the debugger's
   memory maps (8.5 MB) and the PGXP shadow of RAM (42 MB). Each was zero-filled at startup; pages now take RAM only
   once written, and clearing decommits them.
@@ -38,9 +51,14 @@ the running block; a breakpoint on a branch sitting in the delay slot of a taken
 
 ## Measured (Windows x64, 6000 frames of a PS1 game with mashed input, through emu.py)
 
-| | upstream | QA fork |
+| | upstream (stock emu.py) | QA fork |
 |---|---|---|
-| 1 run, shot every 30 frames: wall / CPU / peak RSS | see the skill's notes | |
+| 1 run, shot every 30 frames: wall / CPU / peak RSS (whole tree) | 18.1 s / 12.9 s / 257 MB | 5.9 s / 5.5 s / 71 MB |
+| 8 runs at once, same | 22.1 s / 150 s / 2045 MB | 7.1 s / 54 s / 561 MB |
+| exec hook, `-debugger`, 3000 frames | 30.8 s | 3.7 s |
+| write watch, `-debugger`, 2000 frames | 28.5 s | 5.2 s |
+
+The emulator process itself peaks at ~52 MB (upstream ~240 MB).
 
 Equivalence: screenshots byte-identical to upstream (dynarec) in every run compared; hooks under the dynarec give
 the same screenshots and watch logs as the interpreter, exec hit counts within 0.1%.
