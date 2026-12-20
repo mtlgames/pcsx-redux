@@ -20,6 +20,7 @@
 #include "core/pcsxlua.h"
 
 #include <algorithm>
+#include <cstring>
 #include <vector>
 
 #include "core/callprofiler.h"
@@ -235,6 +236,53 @@ LuaScreenShot takeScreenShot() {
     ret.height = ss.height;
     ret.bpp = ss.bpp;
     return ret;
+}
+
+// agent-qa: the display as an RGB PNG (15-bit expanded as c * 255 / 31; display off = one black pixel), so drivers
+// skip a raw dump plus a conversion pass. zlib level 1: same pixels, a fraction of the CPU.
+bool writeScreenShotPNG(const char* path) {
+    auto ss = PCSX::g_emulator->m_gpu->takeScreenShot();
+    unsigned w = ss.width, h = ss.height;
+    const uint8_t* src = reinterpret_cast<const uint8_t*>(ss.data.data());
+    if (!w || !h) w = h = 1;
+    std::vector<uint8_t> raw((w * 3 + 1) * h);
+    uint8_t* d = raw.data();
+    for (unsigned y = 0; y < h; y++) {
+        *d++ = 0;  // filter: none
+        if (!ss.width || !ss.height) {
+            d[0] = d[1] = d[2] = 0;
+            d += 3;
+        } else if (ss.bpp == PCSX::GPU::ScreenShot::BPP_24) {
+            std::memcpy(d, src + y * w * 3, w * 3);
+            d += w * 3;
+        } else {
+            for (unsigned x = 0; x < w; x++) {
+                unsigned v = src[(y * w + x) * 2] | src[(y * w + x) * 2 + 1] << 8;
+                *d++ = (v & 31) * 255 / 31;
+                *d++ = (v >> 5 & 31) * 255 / 31;
+                *d++ = (v >> 10 & 31) * 255 / 31;
+            }
+        }
+    }
+    uLongf zlen = compressBound(raw.size());
+    std::vector<uint8_t> z(zlen);
+    if (compress2(z.data(), &zlen, raw.data(), raw.size(), 1) != Z_OK) return false;
+    std::vector<uint8_t> png = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    auto chunk = [&png](const char* type, const uint8_t* data, size_t len) {
+        for (int i = 24; i >= 0; i -= 8) png.push_back(uint8_t(len >> i));
+        size_t start = png.size();
+        png.insert(png.end(), type, type + 4);
+        png.insert(png.end(), data, data + len);
+        uint32_t crc = crc32(0, png.data() + start, uInt(png.size() - start));
+        for (int i = 24; i >= 0; i -= 8) png.push_back(uint8_t(crc >> i));
+    };
+    uint8_t ihdr[13] = {uint8_t(w >> 24), uint8_t(w >> 16), uint8_t(w >> 8), uint8_t(w),
+                        uint8_t(h >> 24), uint8_t(h >> 16), uint8_t(h >> 8), uint8_t(h), 8, 2, 0, 0, 0};
+    chunk("IHDR", ihdr, 13);
+    chunk("IDAT", z.data(), zlen);
+    chunk("IEND", nullptr, 0);
+    PCSX::PosixFile f(path, PCSX::FileOps::TRUNCATE);
+    return !f.failed() && f.write(png.data(), png.size()) == ssize_t(png.size());
 }
 
 double getGuestFPS() { return PCSX::g_emulator->m_gpuLogger->getGuestFPS(); }
@@ -460,6 +508,7 @@ static void registerAllSymbols(PCSX::Lua L) {
     REGISTER(L, readHWEvents);
     REGISTER(L, getHWEventsFull);
     REGISTER(L, takeScreenShot);
+    REGISTER(L, writeScreenShotPNG);
     REGISTER(L, getGuestFPS);
     REGISTER(L, setGPULogging);
     REGISTER(L, getOverdrawStats);

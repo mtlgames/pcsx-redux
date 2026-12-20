@@ -128,6 +128,7 @@ typedef struct {
 } LuaScreenShot;
 
 LuaScreenShot takeScreenShot();
+bool writeScreenShotPNG(const char* path);
 double getGuestFPS();
 void setGPULogging(bool enabled, bool overdrawStats);
 typedef struct {
@@ -462,6 +463,7 @@ PCSX = {
                 bpp = ss.bpp,
             }
         end,
+        writeScreenShotPNG = function(path) return C.writeScreenShotPNG(path) end,  -- agent-qa
         getGuestFPS = function() return C.getGuestFPS() end,
         setLogging = function(enabled, overdrawStats) C.setGPULogging(enabled, overdrawStats == true) end,
         getOverdrawSum = function(read, x, y, w, h) return tonumber(C.getOverdrawSum(read == true, x, y, w, h)) end,
