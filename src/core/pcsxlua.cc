@@ -281,8 +281,17 @@ bool writeScreenShotPNG(const char* path) {
     chunk("IHDR", ihdr, 13);
     chunk("IDAT", z.data(), zlen);
     chunk("IEND", nullptr, 0);
+    // Close before returning, failure included: File's destructor doesn't close, so a stack PosixFile kept the
+    // FILE* open with its last buffer unflushed until exit (a live session's shots read back truncated, and
+    // Windows refused to move the file).
     PCSX::PosixFile f(path, PCSX::FileOps::TRUNCATE);
-    return !f.failed() && f.write(png.data(), png.size()) == ssize_t(png.size());
+    if (f.failed()) return false;
+    bool written = false;
+    try {
+        written = f.write(png.data(), png.size()) == ssize_t(png.size());
+    } catch (const std::exception&) {
+    }
+    return f.closeChecked() == 0 && written;
 }
 
 double getGuestFPS() { return PCSX::g_emulator->m_gpuLogger->getGuestFPS(); }

@@ -1,0 +1,56 @@
+# agent-qa: Windows x64 build of pcsx-redux.main (MSVC, Release x64, as the qa releases ship it), packaged into the
+# previous qa release's zip (upstream's dev-win-x64 files for the same base) as pcsx-redux-qa-<sha>-win64.zip.
+name: agent-qa Windows build
+
+on:
+  push:
+    branches: [agent-qa]
+  workflow_dispatch:
+    inputs:
+      base_release:
+        description: "qa release whose zip supplies the non-rebuilt files"
+        default: "qa-1"
+
+jobs:
+  build:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: false
+      - name: Submodules
+        shell: bash
+        run: .github/scripts/update-submodules.sh
+      - uses: nuget/setup-nuget@v2
+      - name: NuGet restore
+        run: nuget restore vsprojects/pcsx-redux.sln
+      - uses: microsoft/setup-msbuild@v2
+      - name: Build
+        run: msbuild vsprojects/pcsx-redux.sln /m /p:Configuration=Release /p:Platform=x64 /v:minimal
+      - name: Package
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ inputs.base_release || 'qa-1' }}
+        run: |
+          set -e
+          sha=$(git rev-parse --short=8 HEAD)
+          gh release download "$BASE" --repo "$GITHUB_REPOSITORY" --pattern '*-win64.zip' --dir base
+          mkdir pkg && cd pkg && unzip -q ../base/*-win64.zip && cd ..
+          root=$(dirname "$(find pkg -name pcsx-redux.main | head -1)")
+          cp vsprojects/x64/Release/pcsx-redux.exe "$root/pcsx-redux.main"
+          cp QA-FORK.md "$root/QA-FORK.md"
+          cat > "$root/SOURCE-QA.txt" <<EOF
+          PCSX-Redux QA fork, agent-qa $sha: https://github.com/$GITHUB_REPOSITORY/tree/agent-qa (see QA-FORK.md)
+          pcsx-redux.main is built from that commit (MSVC, Release x64, GitHub Actions run $GITHUB_RUN_ID). The other
+          files come from the $BASE package: upstream's dev-win-x64 package for its base changeset, plus Microsoft's VC++
+          redistributable (msvcp140*/vcruntime140*). GPL-2.0: source at the URL above.
+          EOF
+          sed -i 's/^          //' "$root/SOURCE-QA.txt"
+          (cd "$root" && 7z a -tzip -bso0 "$GITHUB_WORKSPACE/pcsx-redux-qa-$sha-win64.zip" .)
+          echo "ZIP=pcsx-redux-qa-$sha-win64.zip" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pcsx-redux-qa-win64
+          path: ${{ env.ZIP }}

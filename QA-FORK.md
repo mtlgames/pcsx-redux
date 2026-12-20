@@ -21,7 +21,8 @@ command line are unchanged. Commits are prefixed `agent-qa:`.
 
 - `PCSX.GPU.writeScreenShotPNG(path)`: the display as an RGB PNG (15-bit colour expanded `c * 255 / 31`, display
   off = one black pixel), written by the emulator with zlib level 1. Returns false on a write error. Saves the
-  harness a raw dump plus a conversion pass per shot.
+  harness a raw dump plus a conversion pass per shot. The file is closed before it returns (qa-1 left it open, its
+  last buffer unwritten until exit: fine for a run that exits, truncated for a session that keeps playing).
 
 ## Faster for everyone (no switch)
 
@@ -67,4 +68,6 @@ the same screenshots and watch logs as the interpreter, exec hit counts within 0
 
 Windows: `vsprojects\pcsx-redux.sln`, configuration Release (or ReleaseWithClangCL, which upstream ships), target
 `pcsx-redux\pcsx-redux`; rename the output `pcsx-redux.exe` to `pcsx-redux.main` beside upstream's launcher, or run
-it directly. Submodules: `.github/scripts/update-submodules.sh`.
+it directly. Submodules: `.github/scripts/update-submodules.sh`. GitHub Actions: `agent-qa Windows build`
+(`.github/workflows/agent-qa-windows.yml`) builds it on each push to agent-qa and packages it into the previous qa
+release's zip as the artifact `pcsx-redux-qa-win64`.
