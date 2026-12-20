@@ -37,6 +37,8 @@
 #include "core/gte.h"
 #include "core/mdec.h"
 #include "core/pgxp_mem.h"
+#include <bit>
+
 #include "core/psxmem.h"
 #include "core/sio.h"
 #include "core/sio1.h"
@@ -484,7 +486,8 @@ void PCSX::R3000Acpu::branchTest() {
     // Last, so that a snapshot taken at a vsync doesn't leave the scheduled callbacks and the
     // interrupt check of this branchTest() for whoever restores it: Execute() starts by
     // running an instruction, and they'd wait until the next branch.
-    g_emulator->flushRewindCapture();
+    // agent-qa: branchTest() runs after every JIT block; skip the call when nothing is pending.
+    if (g_emulator->m_rewindCapturePending) g_emulator->flushRewindCapture();
 }
 
 void PCSX::R3000Acpu::branchTestEvents() {
@@ -494,12 +497,16 @@ void PCSX::R3000Acpu::branchTestEvents() {
     // where the ARM7 catch-up lives (see SIO::stepPocketstation / sio.h): it keeps the device
     // within a few cycles of current so its COM/FIQ handler services each SIO byte in time. Cheap
     // early-return when nothing is docked.
-    g_emulator->m_sio->stepPocketstation();
+    // agent-qa: these run after every JIT block, so the common case (no PocketStation, no vsync,
+    // no SPU IRQ) is tested inline; a locked exchange per block cost more than the guest code.
+    g_emulator->m_sio->stepPocketstationIfAny();
 
     if (cycle >= g_emulator->m_counters->m_psxNextCounter) g_emulator->m_counters->update();
-    g_emulator->dispatchVSync();
+    if (g_emulator->m_vsyncPending) g_emulator->dispatchVSync();
 
-    if (m_regs.spuInterrupt.exchange(false)) g_emulator->m_spu->interrupt();
+    if (m_regs.spuInterrupt.load(std::memory_order_relaxed) && m_regs.spuInterrupt.exchange(false)) {
+        g_emulator->m_spu->interrupt();
+    }
 
     const uint32_t scheduleMask = m_regs.scheduleMask;
 
@@ -507,7 +514,11 @@ void PCSX::R3000Acpu::branchTestEvents() {
     uint64_t lowestTarget = cycle;
     uint64_t* targets = m_regs.scheduleTargets;
 
-    if ((scheduleMask != 0) && (m_regs.lowestTarget < cycle)) {
+    // agent-qa: lowestTarget used to stay behind cycle forever (lowestDistance below is an int32_t holding
+    // INT64_MAX, i.e. -1, so no target ever replaced it), which rescanned every event after every block.
+    // It is now the earliest live target, recomputed after the scan; "<=" scans exactly when some target
+    // has dist <= 0, the only case in which the scan fires anything.
+    if ((scheduleMask != 0) && (m_regs.lowestTarget <= cycle)) {
 #define checkAndUpdate(irq_, act)                             \
     {                                                         \
         constexpr unsigned irq = static_cast<unsigned>(irq_); \
@@ -538,7 +549,16 @@ void PCSX::R3000Acpu::branchTestEvents() {
         checkAndUpdate(Schedule::GPUOTCDMA, gpuotcInterrupt);
         checkAndUpdate(Schedule::CDRDMA, g_emulator->m_cdrom->scheduledDmaCallback);
         checkAndUpdate(Schedule::LUA, g_emulator->m_lua->interrupt);
-        m_regs.lowestTarget = lowestTarget;
+        (void)lowestTarget;
+        // Callbacks above may have scheduled new events, so take the minimum over what is live now.
+        uint64_t earliest = cycle;
+        bool any = false;
+        for (uint32_t mask = m_regs.scheduleMask; mask; mask &= mask - 1) {
+            const uint64_t target = targets[std::countr_zero(mask)];
+            if (!any || target < earliest) earliest = target;
+            any = true;
+        }
+        m_regs.lowestTarget = earliest;
     }
     auto& mem = g_emulator->m_mem;
     auto istat = mem->readHardwareRegister<Memory::ISTAT>();

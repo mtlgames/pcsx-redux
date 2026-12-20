@@ -49,6 +49,16 @@ class SIO {
     // Advance any docked PocketStation by the elapsed R3000A cycles. Called from
     // R3000Acpu::branchTest() (the inter-burst boundary); public so the CPU can drive it.
     void stepPocketstation();
+    // agent-qa: stepPocketstation() with the no-device case inline (it runs after every JIT block).
+    void stepPocketstationIfAny() {
+        if (m_memoryCard[0].getPocketstation() || m_memoryCard[1].getPocketstation()) {
+            stepPocketstation();
+        } else {
+            m_psxCycleValid = false;
+        }
+    }
+    // agent-qa: for the dynarec's inline branchTest() fast path.
+    const bool *psxCycleValidPtr() const { return &m_psxCycleValid; }
 
     // Advance an enabled PocketStation off REAL wall-clock time, for the true-standalone case where
     // the R3000A is not executing (emulation paused/stopped, or no game loaded) so branchTest never

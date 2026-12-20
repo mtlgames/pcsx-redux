@@ -78,6 +78,11 @@ class MemoryCard {
     bool syncPocketstationFlash();
     // Returns the docked PocketStation device, or nullptr if none (disabled, or no kernel image).
     PocketStation::PocketStation *getPocketstation() { return m_pocketstation.get(); }
+    // agent-qa: where the PocketStation pointer lives, for the dynarec's inline branchTest() fast path.
+    const void *pocketstationSlot() const {
+        static_assert(sizeof(m_pocketstation) == sizeof(void *));
+        return &m_pocketstation;
+    }
     // Dock the device once its kernel has armed the dock interrupt, instead of waiting for the
     // first card access. Called from the cycle-delta and wall-clock drivers; no-op without a
     // device, once docked, or once the user has taken manual control. See memorycard.cc for why

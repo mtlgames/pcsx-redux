@@ -19,6 +19,12 @@
 
 #include "recompiler.h"
 
+#include "core/memorycard.h"
+#include "core/psxcounters.h"
+#include "core/psxemulator.h"
+#include "core/psxmem.h"
+#include "core/sio.h"
+
 #if defined(DYNAREC_X86_64)
 #include <cassert>
 #include <cstring>
@@ -172,6 +178,50 @@ void DynaRecCPU::emitBlockLookup() {
     gen.jmp(ptr[rax + rdx * 2]);  // Jump to block
 }
 
+// agent-qa: jumps to slowPath unless all of R3000Acpu::branchTest()'s conditions are false: no counter
+// due, no vsync pending, no SPU IRQ, no scheduled event due, no unmasked enabled IRQ, no rewind
+// capture, no PocketStation. Every address read here is a member of an object that lives as long
+// as the emulator.
+void DynaRecCPU::emitBranchTestFastPath(Xbyak::Label& slowPath) {
+    auto* emu = PCSX::g_emulator;
+    Xbyak::Label noSchedule, noIrq;
+    gen.mov(rax, qword[contextPointer + CYCLE_OFFSET]);
+    gen.mov(rcx, (uintptr_t)&emu->m_counters->m_psxNextCounter);
+    gen.cmp(rax, qword[rcx]);
+    gen.jae(slowPath, Xbyak::CodeGenerator::T_NEAR);  // cycle >= m_psxNextCounter
+    gen.mov(rcx, (uintptr_t)&emu->m_vsyncPending);
+    gen.cmp(dword[rcx], 0);
+    gen.jne(slowPath, Xbyak::CodeGenerator::T_NEAR);
+    gen.cmp(byte[contextPointer + ((uintptr_t)&m_regs.spuInterrupt - (uintptr_t)this)], 0);
+    gen.jne(slowPath, Xbyak::CodeGenerator::T_NEAR);
+    gen.cmp(dword[contextPointer + ((uintptr_t)&m_regs.scheduleMask - (uintptr_t)this)], 0);
+    gen.je(noSchedule);
+    gen.cmp(qword[contextPointer + ((uintptr_t)&m_regs.lowestTarget - (uintptr_t)this)], rax);
+    gen.jbe(slowPath, Xbyak::CodeGenerator::T_NEAR);  // lowestTarget <= cycle
+    gen.L(noSchedule);
+    gen.mov(rcx, (uintptr_t)&emu->m_mem->m_hard);
+    gen.mov(rcx, qword[rcx]);
+    gen.mov(edx, dword[rcx + PCSX::Memory::ISTAT]);
+    gen.and_(edx, dword[rcx + PCSX::Memory::IMASK]);
+    gen.jz(noIrq);
+    gen.mov(edx, dword[contextPointer + ((uintptr_t)&m_regs.CP0.n.Status - (uintptr_t)this)]);
+    gen.and_(edx, 0x401);
+    gen.cmp(edx, 0x401);
+    gen.je(slowPath, Xbyak::CodeGenerator::T_NEAR);
+    gen.L(noIrq);
+    gen.mov(rcx, (uintptr_t)&emu->m_rewindCapturePending);
+    gen.cmp(byte[rcx], 0);
+    gen.jne(slowPath, Xbyak::CodeGenerator::T_NEAR);
+    gen.mov(rcx, (uintptr_t)emu->m_sio->psxCycleValidPtr());
+    gen.cmp(byte[rcx], 0);
+    gen.jne(slowPath, Xbyak::CodeGenerator::T_NEAR);
+    for (unsigned i = 0; i < 2; i++) {
+        gen.mov(rcx, (uintptr_t)emu->m_sio->getMemoryCard(i)->pocketstationSlot());
+        gen.cmp(qword[rcx], 0);
+        gen.jne(slowPath, Xbyak::CodeGenerator::T_NEAR);
+    }
+}
+
 void DynaRecCPU::emitDispatcher() {
     Xbyak::Label done;
 
@@ -200,8 +250,14 @@ void DynaRecCPU::emitDispatcher() {
     gen.align(16);
     m_returnFromBlock = gen.getCurr<DynarecCallback>();
 
-    // Poll events
+    // Poll events. agent-qa: skip the call when branchTest() would do nothing, testing inline exactly
+    // what it tests (it runs after every unlinked block and cost as much as the guest code).
+    Xbyak::Label slowPath, polled;
+    emitBranchTestFastPath(slowPath);
+    gen.jmp(polled, Xbyak::CodeGenerator::T_NEAR);
+    gen.L(slowPath);
     emitMemberFunctionCall(&PCSX::R3000Acpu::branchTest, this);
+    gen.L(polled);
     gen.mov(runningPointer, (uintptr_t)PCSX::g_system->runningPtr());   // Load pointer to "running" variable
     gen.test(Xbyak::util::byte[runningPointer], 1);                     // Check if PCSX::g_system->running is true
     gen.jz(done);                                                       // If it's not, return

@@ -254,6 +254,7 @@ class DynaRecCPU final : public PCSX::R3000Acpu {
     void syncArgumentRegisters();
     void handleKernelCall();
     void emitDispatcher();
+    void emitBranchTestFastPath(Xbyak::Label& slowPath);
     void uncompileAll();
 
   public:
