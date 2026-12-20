@@ -37,7 +37,7 @@ jobs:
           set -e
           sha=$(git rev-parse --short=8 HEAD)
           gh release download "$BASE" --repo "$GITHUB_REPOSITORY" --pattern '*-win64.zip' --dir base
-          mkdir pkg && cd pkg && unzip -q ../base/*-win64.zip && cd ..
+          7z x -bso0 -opkg base/*-win64.zip  # the Windows runner has no unzip
           root=$(dirname "$(find pkg -name pcsx-redux.main | head -1)")
           cp vsprojects/x64/Release/pcsx-redux.exe "$root/pcsx-redux.main"
           cp QA-FORK.md "$root/QA-FORK.md"
