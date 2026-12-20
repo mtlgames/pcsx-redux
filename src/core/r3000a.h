@@ -632,6 +632,8 @@ Formula One 2001
         memset(m_regs.iCacheAddr, 0xff, sizeof(m_regs.iCacheAddr));
         memset(m_regs.iCacheCode, 0xff, sizeof(m_regs.iCacheCode));
     }
+    // agent-qa: the dynarec compiles breakpoint checks into its blocks, so it recompiles on a change.
+    virtual void breakpointsChanged() {}
 
     /* The i-cache is 256 lines of four words. Each line has one tag holding the physical page
        (bits 31-12) of the code it caches and a valid bit per word (bits 3-0); the tag sits in the

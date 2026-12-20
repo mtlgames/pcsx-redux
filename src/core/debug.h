@@ -64,6 +64,8 @@ class Debug {
         checkBP(address, BreakpointType::Write, len, cause.c_str());
         logDMAAccess(address, len, true);
     }
+    // agent-qa: the dynarec's compiled-in breakpoint checks.
+    void checkCPUAccess(uint32_t address, BreakpointType type, uint32_t width) { checkBP(address, type, width); }
 
   private:
     void checkBP(uint32_t address, BreakpointType type, uint32_t width, const char* cause = "");

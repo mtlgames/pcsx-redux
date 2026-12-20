@@ -19,6 +19,7 @@
 
 #include "recompiler.h"
 
+#include "core/debug.h"
 #include "core/memorycard.h"
 #include "core/psxcounters.h"
 #include "core/psxemulator.h"
@@ -222,6 +223,53 @@ void DynaRecCPU::emitBranchTestFastPath(Xbyak::Label& slowPath) {
     }
 }
 
+static bool isLoadOrStore(uint32_t code) {
+    const uint32_t basic = code >> 26;
+    return basic >= 0x20 && basic < 0x3b;
+}
+
+void DynaRecCPU::emitHook(uint32_t pc, uint32_t code) {
+    auto& tree = PCSX::g_emulator->m_debug->getTree();
+    if (tree.begin() == tree.end()) return;
+    bool hook = m_rwBreakpoints && isLoadOrStore(code);
+    if (!hook) {
+        const uint32_t normalized = PCSX::Debug::normalizeAddress(pc & ~0xe0000000);
+        for (auto it = tree.find(normalized, normalized + 3); it != tree.end(); it++) {
+            if (it->type() == PCSX::Debug::BreakpointType::Exec) hook = true;
+        }
+    }
+    if (!hook) return;
+    flushRegs();
+    loadThisPointer(arg1.cvt64());
+    gen.mov(arg2, pc);
+    gen.mov(arg3, code);
+    call(hookWrapper);
+}
+
+// What Debug::process checks for the instruction about to run, with the pc pointing at it for the hooks.
+void DynaRecCPU::hookWrapper(DynaRecCPU* that, uint32_t pc, uint32_t code) {
+    using BP = PCSX::Debug::BreakpointType;
+    auto& regs = that->m_regs;
+    auto* debug = PCSX::g_emulator->m_debug.get();
+    const uint32_t savedPC = regs.pc;
+    regs.pc.raw() = pc;
+    debug->checkCPUAccess(pc, BP::Exec, 4);
+    if (isLoadOrStore(code)) {
+        const uint32_t basic = code >> 26;
+        uint32_t offset = regs.GPR.r[(code >> 21) & 0x1f] + int16_t(code);
+        if (basic == 0x22 || basic == 0x26 || basic == 0x2a || basic == 0x2e) offset &= ~3;  // LWL LWR SWL SWR
+        switch (basic) {
+            case 0x20: case 0x24: debug->checkCPUAccess(offset, BP::Read, 1); break;              // LB LBU
+            case 0x21: case 0x25: debug->checkCPUAccess(offset, BP::Read, 2); break;              // LH LHU
+            case 0x22: case 0x23: case 0x26: case 0x32: debug->checkCPUAccess(offset, BP::Read, 4); break;  // LWL LW LWR LWC2
+            case 0x28: debug->checkCPUAccess(offset, BP::Write, 1); break;                        // SB
+            case 0x29: debug->checkCPUAccess(offset, BP::Write, 2); break;                        // SH
+            case 0x2a: case 0x2b: case 0x2e: case 0x3a: debug->checkCPUAccess(offset, BP::Write, 4); break;  // SWL SW SWR SWC2
+        }
+    }
+    regs.pc.raw() = savedPC;
+}
+
 void DynaRecCPU::emitDispatcher() {
     Xbyak::Label done;
 
@@ -392,6 +440,13 @@ DynarecCallback DynaRecCPU::recompile(uint32_t pc, bool fullLoadDelayEmulation, 
     if (!isPcValid(m_pc)) return m_invalidBlock;
 
     const auto startingPC = m_pc;
+    m_rwBreakpoints = false;
+    {
+        auto& tree = PCSX::g_emulator->m_debug->getTree();
+        for (auto it = tree.begin(); it != tree.end(); it++) {
+            if (it->type() != PCSX::Debug::BreakpointType::Exec) m_rwBreakpoints = true;
+        }
+    }
     unsigned count = 0;                                 // How many instructions have we compiled?
     unsigned extra = 0;                                 // How many instructions in rom?
     DynarecCallback* callback = getBlockPointer(m_pc);  // Pointer to where we'll store the addr of the emitted code
@@ -479,6 +534,7 @@ DynarecCallback DynaRecCPU::recompile(uint32_t pc, bool fullLoadDelayEmulation, 
         uint32_t* ptr = memory->getPointer<uint32_t>(m_pc);
         if (!ptr) return false;
         uint32_t code = m_regs.code = *ptr;
+        emitHook(m_pc, code);
         m_pc += 4;  // Increment recompiler PC
         count++;    // Increment instruction count
         if ((m_pc & 0xffc00000) == 0xbfc00000) extra++;

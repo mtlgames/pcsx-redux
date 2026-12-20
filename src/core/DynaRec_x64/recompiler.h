@@ -258,6 +258,11 @@ class DynaRecCPU final : public PCSX::R3000Acpu {
     void uncompileAll();
 
   public:
+    void breakpointsChanged() override { uncompileAll(); }
+
+  private:
+
+  public:
     DynaRecCPU() : R3000Acpu("Dynarec (x86-64)") {}
 
     virtual bool Implemented() final { return true; }
@@ -556,6 +561,12 @@ class DynaRecCPU final : public PCSX::R3000Acpu {
     static void gteCommandWrapper(DynaRecCPU* that, uint32_t code, uint32_t liveBits);
     void drainGTEWrites();
     static void drainGTEWritesWrapper(DynaRecCPU* that) { that->drainGTEWrites(); }
+    // agent-qa: breakpoints under the dynarec. Before an instruction with an Exec breakpoint, and before
+    // every load and store while a Read or Write breakpoint exists, a compiled block writes its registers
+    // back and calls hookWrapper, which runs the checks the interpreter's Debug::process runs before it.
+    static void hookWrapper(DynaRecCPU* that, uint32_t pc, uint32_t code);
+    void emitHook(uint32_t pc, uint32_t code);
+    bool m_rwBreakpoints = false;  // any Read/Write breakpoint, sampled when a block starts compiling
     void emitMuldivStall();
     void emitMuldivNow();
     void emitMuldivStart(uint32_t latency);

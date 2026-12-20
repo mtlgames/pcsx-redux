@@ -77,6 +77,7 @@ LuaBreakpoint* addBreakpoint(uint32_t address, PCSX::Debug::BreakpointType type,
         });
 
     ret->wrapper.push_back(bp);
+    PCSX::g_emulator->m_cpu->breakpointsChanged();  // agent-qa: the dynarec compiles breakpoints in
     return ret;
 }
 void enableBreakpoint(LuaBreakpoint* wrapper) {
