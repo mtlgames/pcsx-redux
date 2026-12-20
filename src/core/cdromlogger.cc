@@ -62,9 +62,9 @@ void PCSX::CDRomLogger::enable() {
     setupTex(m_seekRingTex);
 
     // Clear timestamp arrays
-    memset(m_dataTimestamps, 0, sizeof(m_dataTimestamps));
-    memset(m_audioTimestamps, 0, sizeof(m_audioTimestamps));
-    memset(m_seekTimestamps, 0, sizeof(m_seekTimestamps));
+    m_dataTimestamps.clear();
+    m_audioTimestamps.clear();
+    m_seekTimestamps.clear();
 
     m_hasResources = true;
     m_enabled = true;

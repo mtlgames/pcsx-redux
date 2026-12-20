@@ -3,14 +3,17 @@
 #include "core/pgxp_cpu.h"
 #include "core/pgxp_gte.h"
 #include "core/pgxp_value.h"
+#include "support/zeroedarray.h"
 
-static PGXP_value s_mem[3 * 2048 * 1024 / 4];  // mirror 2MB in 32-bit words * 3
+// mirror 2MB in 32-bit words * 3. agent-qa: demand-zero; the memset this had committed 42 MB per process
+// whether or not PGXP was on.
+static PCSX::ZeroedArray<PGXP_value, 3 * 2048 * 1024 / 4> s_mem;
 static const uint32_t s_userMemOffset = 0;
 static const uint32_t s_scratchOffset = 2048 * 1024 / 4;
 static const uint32_t s_registerOffset = 2 * 2048 * 1024 / 4;
 static const uint32_t s_invalidAddress = 3 * 2048 * 1024 / 4;
 
-void PGXP_InitMem() { memset(s_mem, 0, sizeof(s_mem)); }
+void PGXP_InitMem() { s_mem.clear(); }
 
 void PGXP_Init() {
     PGXP_InitMem();
@@ -19,7 +22,7 @@ void PGXP_Init() {
 }
 
 uint8_t* PGXP_GetMem() {
-    return (uint8_t*)(s_mem);  // PCSX::g_emulator->config().PGXP_GTE ? (char*)(s_mem) : NULL;
+    return (uint8_t*)(s_mem.data());  // PCSX::g_emulator->config().PGXP_GTE ? (char*)(s_mem) : NULL;
 }
 
 /*  Playstation Memory Map (from Playstation doc by Joshua Walker)

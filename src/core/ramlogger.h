@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "support/opengl.h"
+#include "support/zeroedarray.h"
 
 namespace PCSX {
 
@@ -61,9 +62,9 @@ class RAMLogger {
     bool m_hasResources = false;
 
     // Per-byte cycle timestamp arrays (low 32 bits of cycle counter)
-    uint32_t m_readTimestamps[c_maxBytes] = {};
-    uint32_t m_writeTimestamps[c_maxBytes] = {};
-    uint32_t m_execTimestamps[c_maxBytes] = {};
+    ZeroedArray<uint32_t, c_maxBytes> m_readTimestamps;
+    ZeroedArray<uint32_t, c_maxBytes> m_writeTimestamps;
+    ZeroedArray<uint32_t, c_maxBytes> m_execTimestamps;
 
     // Heatmap textures (GL_R32UI, 2048 x maxHeight)
     OpenGL::Texture m_readHeatmapTex, m_writeHeatmapTex, m_execHeatmapTex;

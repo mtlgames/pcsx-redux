@@ -23,6 +23,7 @@
 #include <string.h>
 
 #include "support/opengl.h"
+#include "support/zeroedarray.h"
 
 namespace PCSX {
 
@@ -82,9 +83,9 @@ class CDRomLogger {
     uint32_t m_discSectors = 0;
 
     // Per-sector cycle timestamp arrays (low 32 bits of the CPU cycle counter).
-    uint32_t m_dataTimestamps[c_maxSectors] = {};
-    uint32_t m_audioTimestamps[c_maxSectors] = {};
-    uint32_t m_seekTimestamps[c_maxSectors] = {};
+    ZeroedArray<uint32_t, c_maxSectors> m_dataTimestamps;
+    ZeroedArray<uint32_t, c_maxSectors> m_audioTimestamps;
+    ZeroedArray<uint32_t, c_maxSectors> m_seekTimestamps;
 
     // Heatmap textures (GL_R32UI, 640 x 640).
     OpenGL::Texture m_dataHeatmapTex, m_audioHeatmapTex, m_seekHeatmapTex;

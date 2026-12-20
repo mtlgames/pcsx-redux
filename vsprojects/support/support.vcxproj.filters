@@ -242,6 +242,9 @@
     <ClCompile Include="..\..\src\support\mem4g.cc">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\support\zeroedarray.cc">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\src\support\sharedmem-windows.cc">
       <Filter>Source Files</Filter>
     </ClCompile>

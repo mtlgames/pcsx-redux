@@ -222,6 +222,7 @@
     <ClCompile Include="..\..\src\support\gnu-c++-demangler.cc" />
     <ClCompile Include="..\..\src\support\md5.cc" />
     <ClCompile Include="..\..\src\support\mem4g.cc" />
+    <ClCompile Include="..\..\src\support\zeroedarray.cc" />
     <ClCompile Include="..\..\src\support\sharedmem-unix.cc" />
     <ClCompile Include="..\..\src\support\sharedmem-windows.cc" />
     <ClCompile Include="..\..\src\support\sharedmem.cc" />

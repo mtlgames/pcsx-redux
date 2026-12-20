@@ -26,6 +26,7 @@
 
 #include "core/psxemulator.h"
 #include "core/system.h"
+#include "support/zeroedarray.h"
 #include "fmt/format.h"
 #include "support/list.h"
 #include "support/tree.h"
@@ -159,8 +160,8 @@ class Debug {
     bool m_checkKernel = false;
 
     void clearMaps() {
-        memset(m_mainMemoryMap, 0, sizeof(m_mainMemoryMap));
-        memset(m_biosMemoryMap, 0, sizeof(m_biosMemoryMap));
+        m_mainMemoryMap.clear();
+        m_biosMemoryMap.clear();
         memset(m_scratchPadMap, 0, sizeof(m_scratchPadMap));
     }
 
@@ -207,8 +208,8 @@ class Debug {
     std::optional<Replay> m_replay;
     BreakpointTreeType m_breakpoints;
 
-    uint8_t m_mainMemoryMap[0x00800000] = {0};
-    uint8_t m_biosMemoryMap[0x00080000] = {0};
+    ZeroedArray<uint8_t, 0x00800000> m_mainMemoryMap;
+    ZeroedArray<uint8_t, 0x00080000> m_biosMemoryMap;
     uint8_t m_scratchPadMap[0x00000400] = {0};
 
     void markMap(uint32_t address, int mask);

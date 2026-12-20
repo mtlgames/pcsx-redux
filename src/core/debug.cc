@@ -73,7 +73,7 @@ void PCSX::Debug::markMap(uint32_t address, int mask) {
 
     switch (addr.type) {
         case PSXAddress::Type::RAM:
-            if (addr.physical < sizeof(m_mainMemoryMap)) {
+            if (addr.physical < m_mainMemoryMap.bytes()) {
                 m_mainMemoryMap[addr.physical] |= mask;
             }
             break;
@@ -83,7 +83,7 @@ void PCSX::Debug::markMap(uint32_t address, int mask) {
             }
             break;
         case PSXAddress::Type::ROM:
-            if (addr.physical < sizeof(m_biosMemoryMap)) {
+            if (addr.physical < m_biosMemoryMap.bytes()) {
                 m_biosMemoryMap[addr.physical] |= mask;
             }
             break;
@@ -95,7 +95,7 @@ bool PCSX::Debug::isMapMarked(uint32_t address, int mask) {
 
     switch (addr.type) {
         case PSXAddress::Type::RAM:
-            if (addr.physical < sizeof(m_mainMemoryMap)) {
+            if (addr.physical < m_mainMemoryMap.bytes()) {
                 return m_mainMemoryMap[addr.physical] & mask;
             }
             break;
@@ -105,7 +105,7 @@ bool PCSX::Debug::isMapMarked(uint32_t address, int mask) {
             }
             break;
         case PSXAddress::Type::ROM:
-            if (addr.physical < sizeof(m_biosMemoryMap)) {
+            if (addr.physical < m_biosMemoryMap.bytes()) {
                 return m_biosMemoryMap[addr.physical] & mask;
             }
             break;

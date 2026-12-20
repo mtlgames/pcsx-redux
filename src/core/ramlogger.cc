@@ -66,9 +66,9 @@ void PCSX::RAMLogger::enable() {
     setupTex(m_ramTexture);
 
     // Clear timestamp arrays
-    memset(m_readTimestamps, 0, sizeof(m_readTimestamps));
-    memset(m_writeTimestamps, 0, sizeof(m_writeTimestamps));
-    memset(m_execTimestamps, 0, sizeof(m_execTimestamps));
+    m_readTimestamps.clear();
+    m_writeTimestamps.clear();
+    m_execTimestamps.clear();
 
     m_hasResources = true;
     m_enabled = true;
