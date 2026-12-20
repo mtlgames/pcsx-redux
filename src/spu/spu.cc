@@ -311,7 +311,7 @@ void PCSX::SPU::impl::synthesizeVoice(int ch, SPUCHAN *voice, int32_t &capVoice1
 
     if (!on) {
         // The volume sweep runs whether or not the voice is playing.
-        for (int ns = 0; ns < n; ns++) voice->volume.step();
+        voice->volume.step(n);
         // Silent is not stopped. "All voices are permanently reading data from SPU RAM -
         // even in Noise mode, even if the Voice Volume is zero, and even if the ADSR
         // pattern has finished the Release period - so even inaudible voices can trigger
@@ -366,7 +366,7 @@ void PCSX::SPU::impl::synthesizeVoice(int ch, SPUCHAN *voice, int32_t &capVoice1
                 voice->adsr.ex().get<exEnvelopeVol>().value = 0;
                 captureVoiceSilence(ch, capVoice1Index, capVoice3Index, ns, n);
                 // The sweep keeps running for the rest of the chunk, and so does the readout.
-                for (int rest = ns + 1; rest < n; rest++) voice->volume.step();
+                if (n - ns - 1 > 0) voice->volume.step(n - ns - 1);
                 walkSilentVoice(ch, voice, n - ns);
                 // Done with this channel.
                 return;

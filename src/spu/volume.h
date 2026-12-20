@@ -53,9 +53,16 @@ class VoiceVolume {
     void applyRight(int16_t raw) { apply(m_right, raw); }
 
     // SPU thread: advance both sides by one output sample.
+    // agent-qa: the fixed-mode test inline; stepTrack is a no-op there and the call cost ~5% of a headless run.
     void step() {
-        stepTrack(m_left.mix, m_left.mixRaw);
-        stepTrack(m_right.mix, m_right.mixRaw);
+        if (m_left.mixRaw & 0x8000) stepTrack(m_left.mix, m_left.mixRaw);
+        if (m_right.mixRaw & 0x8000) stepTrack(m_right.mix, m_right.mixRaw);
+    }
+    // agent-qa: `n` samples at once (an idle voice's sweep). Same levels as n step() calls; a clamped or parked
+    // sweep keeps an older sub-step counter, which nothing reads (the next write resets it; states don't save it).
+    void step(int n) {
+        if (m_left.mixRaw & 0x8000) advanceTrack(m_left.mix, m_left.mixRaw, n);
+        if (m_right.mixRaw & 0x8000) advanceTrack(m_right.mix, m_right.mixRaw, n);
     }
 
     // Effective -0x4000..0x3fff volume the mixer and reverb stages apply.
