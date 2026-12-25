@@ -84,6 +84,8 @@ class AdsrEnvelope {
     // down to zero (i.e. the voice has finished playing). sample is the SPU-wide index of
     // the sample being produced, which decides whether a step lands on it.
     int step(bool stopRequested, bool &channelOn, uint64_t sample);
+    // agent-qa: advance count samples [sample, sample + count), skipping samples where no step lands.
+    void stepBatch(bool stopRequested, bool &channelOn, uint64_t sample, int count);
 
     // Current 0..0x400 volume factor (envelope_vol >> 5) mirror, as last produced
     // by step(). Reported by the voice register / debugger, not used by the mixer.

@@ -9,8 +9,10 @@ command line are unchanged. Commits are prefixed `agent-qa:`.
 `pcsx-redux -no-ui -headless -run -loadiso game.cue -dofile run.lua`
 
 - No audio device: SDL audio is never opened.
-- No SPU mixer thread: the SPU is opened synchronous and the emulation thread mixes (output dropped) once a batch
-  is due and before any read of SPU state. SPU IRQs no longer depend on host thread timing.
+- No SPU mixer thread and headless SPU fast path: the SPU is opened synchronous and advances voice cursors,
+  ADSR envelopes (`stepBatch`), volume sweeps, ENDX, capture ring and SPU IRQ9 directly on the emulation thread
+  without decoding 28-sample ADPCM PCM blocks, Gaussian resampling, reverb FIR DSP, CD/XA audio decoding or stereo
+  mixing (FMod voices still take the full path). SPU IRQs no longer depend on host thread timing.
 - No speed limit: the audio-driven pacing in `Counters::update` is skipped.
 - No crash reporter: Sentry and its `crashpad_handler` process aren't started (QA crashes stay off upstream's
   tracker).
@@ -35,7 +37,8 @@ command line are unchanged. Commits are prefixed `agent-qa:`.
   the libuv loop per CD sector.
 - 64 KB read-ahead in `UvFile::readAt` for read-only files: one syscall per ~27 CD sectors instead of one each.
 - SPU voice volume: the fixed-mode test is inline (the out-of-line sweep step was ~5% of a headless run), and an idle
-  voice's sweep advances a whole batch at once.
+  voice's sweep advances a whole batch at once. Silent voices (`walkSilentVoice`) advance their ADPCM cursor in O(1)
+  per batch reading only block flag bytes (`AdpcmDecoder::skipBlock`) instead of decoding 28 discarded PCM samples.
 - Demand-zero memory (`support/zeroedarray.h`) for the RAM logger (96 MB), CD-ROM logger (5 MB), the debugger's
   memory maps (8.5 MB) and the PGXP shadow of RAM (42 MB). Each was zero-filled at startup; pages now take RAM only
   once written, and clearing decommits them.

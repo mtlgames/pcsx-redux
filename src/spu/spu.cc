@@ -75,7 +75,7 @@ inline void PCSX::SPU::impl::StartSound(SPUCHAN *voice) {
 
     voice->interp.keyOn(settings.get<Interpolation>());
 
-    startOverlay(voice);
+    if (!m_headless) startOverlay(voice);
 }
 
 // Look the sample being keyed on up in the overlay pack, by the signature of its blocks.
@@ -201,7 +201,7 @@ void PCSX::SPU::impl::triggerIrq() {
 // of synthesizeChannel because it is the only part of the pitch loop that is not per-sample.
 // Returns false when the voice ended on a previous pass and the caller must stop synthesizing
 // it. Once it is silent, the readout carries on from the repeat address.
-bool PCSX::SPU::impl::decodeNextBlock(int ch, SPUCHAN *voice) {
+bool PCSX::SPU::impl::decodeNextBlock(int ch, SPUCHAN *voice, bool skipDecode) {
     // Current decode position.
     uint8_t *cursor = voice->adpcm.curr();
     if (cursor == AdpcmDecoder::kStopped) {
@@ -220,7 +220,7 @@ bool PCSX::SPU::impl::decodeNextBlock(int ch, SPUCHAN *voice) {
 
     // The decoder owns the predictor/shift parse and the s_1/s_2 IIR history; it hands back
     // the address just past the block and the flag byte.
-    const auto decoded = voice->adpcm.decodeBlock(cursor);
+    const auto decoded = skipDecode ? voice->adpcm.skipBlock(cursor) : voice->adpcm.decodeBlock(cursor);
     cursor = decoded.blockEnd;
     const int blockFlags = decoded.flags;
 
@@ -267,14 +267,87 @@ bool PCSX::SPU::impl::decodeNextBlock(int ch, SPUCHAN *voice) {
 // the sample rate to zero?"). A voice silenced by an end block resumes here from its repeat
 // address, see decodeNextBlock.
 void PCSX::SPU::impl::walkSilentVoice(int ch, SPUCHAN *voice, int n) {
-    for (int ns = 0; ns < n; ns++) {
-        while (voice->interp.owesSample()) {
-            if (voice->adpcm.bufferExhausted() && !decodeNextBlock(ch, voice)) return;
-            // Read and discard: only the cursor motion matters here.
-            voice->adpcm.takeSample();
-            voice->interp.tookSample();
+    int need = voice->interp.consumeCount(n);
+    while (need > 0) {
+        int avail = voice->adpcm.remaining();
+        if (avail <= 0) {
+            if (!decodeNextBlock(ch, voice, /*skipDecode=*/true)) return;
+            avail = voice->adpcm.remaining();
         }
-        voice->interp.advance();
+        const int take = std::min(need, avail);
+        voice->adpcm.skipSamples(take);
+        need -= take;
+    }
+}
+
+// agent-qa -headless: advance a non-FMod voice's state (startup delay, ADPCM block boundaries,
+// IRQ9, ENDX, ADSR, volume sweep) without decoding PCM samples, Gaussian resampling or mixing.
+void PCSX::SPU::impl::synthesizeVoiceHeadless(int ch, SPUCHAN *voice, int n) {
+    auto &isNew = voice->data.get<Chan::New>().value;
+    auto &on = voice->data.get<Chan::On>().value;
+    auto &stop = voice->data.get<Chan::Stop>().value;
+    auto &actFreq = voice->data.get<Chan::ActFreq>().value;
+    auto &usedFreq = voice->data.get<Chan::UsedFreq>().value;
+
+    if (isNew) {
+        StartSound(voice);
+        newChannelMask &= ~(1 << ch);
+    }
+
+    if (!on) {
+        voice->volume.step(n);
+        walkSilentVoice(ch, voice, n);
+        return;
+    }
+
+    if (actFreq != usedFreq) VoiceChangeFrequency(voice);
+    voice->volume.step(n);
+
+    int ns = 0;
+    while (ns < n && voice->adpcm.startupDelayActive()) {
+        const int fetch = voice->adpcm.keyOnAge() - voice->adpcm.keyOnService();
+        if (fetch >= 0 && fetch < AdpcmDecoder::kKeyOnHeaderFetches) {
+            if (fetch == 0) spuEndx &= ~(1u << ch);
+            uint8_t *first = voice->adpcm.start();
+            if ((first[1] & 4) && !voice->data.get<Chan::IgnoreLoop>().value) voice->adpcm.setLoop(first);
+        }
+        voice->adpcm.tickStartupDelay();
+        ns++;
+    }
+
+    const int32_t sinc = voice->interp.step();
+    while (ns < n) {
+        int avail = voice->adpcm.remaining();
+        if (avail <= 0) {
+            if (!decodeNextBlock(ch, voice, /*skipDecode=*/true)) {
+                on = false;
+                voice->adsr.ex().get<exVolume>().value = 0;
+                voice->adsr.ex().get<exEnvelopeVol>().value = 0;
+                walkSilentVoice(ch, voice, n - ns);
+                return;
+            }
+            avail = voice->adpcm.remaining();
+        }
+        const int rem = n - ns;
+        const int32_t spos = voice->interp.pos();
+        const int64_t budget =
+            static_cast<int64_t>(avail + 1) * Interpolator::kUnity - 1 - static_cast<int64_t>(spos);
+        if (budget < 0) {
+            // spos exceeds avail whole samples (e.g. Gauss key-on 0x40000 with <4 left in block).
+            voice->interp.tookSamples(avail);
+            voice->adpcm.skipSamples(avail);
+            continue;
+        }
+        const int step =
+            sinc > 0 ? static_cast<int>(std::min<int64_t>(rem, budget / static_cast<int64_t>(sinc) + 1)) : rem;
+        const int taken = voice->interp.consumeCount(step);
+        voice->adpcm.skipSamples(taken);
+        voice->adsr.stepBatch(stop, on, m_mixPos + ns, step);
+        ns += step;
+        if (!on) {
+            walkSilentVoice(ch, voice, n - ns);
+            return;
+        }
     }
 }
 
@@ -1017,11 +1090,76 @@ bool PCSX::SPU::impl::openHeadless() {
 
 // MainThread's loop up to sample target on the calling thread, for -headless; the output is dropped.
 // Like MainThread, it applies the writes due at the sample it stops on.
+void PCSX::SPU::impl::mixChunkHeadless(int n, bool hasFMod) {
+    const int32_t ringPos = static_cast<int32_t>(m_mixPos % kCaptureRegionSamples);
+
+    if (hasFMod) {
+        int32_t capVoice1Index = ringPos;
+        int32_t capVoice3Index = ringPos;
+        bool needNoise = false;
+        for (int ch = 0; ch < MAXCHAN; ch++) {
+            if (s_chan[ch].data.get<Chan::FMod>().value != 0 && s_chan[ch].data.get<Chan::Noise>().value) {
+                needNoise = true;
+                break;
+            }
+        }
+        if (needNoise) {
+            for (int ns = 0; ns < n; ns++) {
+                m_noise.step();
+                noiseLevel[ns] = m_noise.getVal();
+            }
+        }
+        for (int ch = 0; ch < MAXCHAN; ch++) {
+            if (s_chan[ch].data.get<Chan::FMod>().value != 0) {
+                synthesizeChannel(ch, &s_chan[ch], capVoice1Index, capVoice3Index, n);
+            } else {
+                synthesizeVoiceHeadless(ch, &s_chan[ch], n);
+            }
+        }
+    } else {
+        for (int ch = 0; ch < MAXCHAN; ch++) {
+            synthesizeVoiceHeadless(ch, &s_chan[ch], n);
+        }
+    }
+
+    capBufVoiceIndex = static_cast<int32_t>((m_mixPos + n) % kCaptureRegionSamples);
+    if (capBufVoiceIndex & kCaptureHalfMarker) {
+        spuStat |= StatusFlags::CBIndex;
+    } else {
+        spuStat &= ~StatusFlags::CBIndex;
+    }
+
+    if (mixIrqAddress) {
+        if ((spuCtrl & ControlFlags::IRQEnable) && irqAddress && irqAddress >= spuRamBase &&
+            irqAddress < spuRamBase + 0x1000) {
+            const uintptr_t rel = static_cast<uintptr_t>(irqAddress - spuRamBase);
+            const int ch = static_cast<int>(rel >> 10);
+            const int targetSample = static_cast<int>((rel & 0x3ff) >> 1);
+            const int dist = (targetSample - ringPos) & (kCaptureRegionSamples - 1);
+            if (dist < n) {
+                triggerIrq();
+                s_chan[ch].data.get<PCSX::SPU::Chan::IrqDone>().value = 1;
+            }
+        }
+        mixIrqAddress = spuRamBase + capBufVoiceIndex * 2;
+    }
+
+    m_reverb.advanceHeadless(n);
+}
+
 void PCSX::SPU::impl::mixTo(uint64_t target) {
     while (true) {
         applyDueEvents();
         if (m_mixPos >= target) break;
-        uint64_t n = std::min<uint64_t>(NSSIZE, target - m_mixPos);
+        bool hasFMod = false;
+        for (int ch = 0; ch < MAXCHAN; ch++) {
+            if (s_chan[ch].data.get<Chan::FMod>().value != 0) {
+                hasFMod = true;
+                break;
+            }
+        }
+        const uint64_t maxChunk = hasFMod ? NSSIZE : 512;
+        uint64_t n = std::min<uint64_t>(maxChunk, target - m_mixPos);
         const uint64_t applied = m_eventsApplied.load(std::memory_order_relaxed);
         if (applied != m_eventsPushed.load(std::memory_order_acquire)) {
             // End the chunk where the next queued write comes due.
@@ -1029,9 +1167,8 @@ void PCSX::SPU::impl::mixTo(uint64_t target) {
             n = next > m_mixPos ? std::min(n, next - m_mixPos) : 0;
         }
         if (n == 0) continue;
-        mixChunk(static_cast<int>(n));
+        mixChunkHeadless(static_cast<int>(n), hasFMod);
         m_mixPos += n;
-        pS = (int16_t *)spuBuffer;
     }
     m_mixedSamples.store(m_mixPos);
 }

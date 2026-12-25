@@ -62,6 +62,18 @@ class ReverbUnit {
     // Produce the left/right wet-out sample (was impl::MixREVERBLeft / MixREVERBRight).
     int mixLeft(int ns, uint16_t *spuMem, uint16_t spuCtrl);
     int mixRight();
+    // agent-qa -headless: advance the reverb address/phase without computing dropped wet samples.
+    void advanceHeadless(int n) {
+        if (!rvb.StartAddr) return;
+        const int ticks = (m_callCount & 1) + n;
+        m_callCount += n;
+        m_altLeftTick = (m_callCount & 1) != 0;
+        const int steps = ticks >> 1;
+        const int span = 0x40000 - rvb.StartAddr;
+        if (steps > 0 && span > 0) {
+            rvb.CurrAddr = rvb.StartAddr + ((rvb.CurrAddr - rvb.StartAddr + steps) % span);
+        }
+    }
 
     // Savestate bridge (freeze.cc only): mirror the resampling filter state to/from the
     // SPU-level savestate fields. A state saved without them carries zeroes, which is a

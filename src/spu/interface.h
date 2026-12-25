@@ -176,8 +176,11 @@ class impl final : public SPUInterface {
     }
     void advanceTo(uint64_t cycle) override {
         publishHorizon(cycle);
-        // agent-qa -headless: mix once a whole batch is due, as the mixer thread does.
-        if (m_headless && sampleAfter(cycle) >= m_mixPos + NSSIZE) mixTo(sampleAfter(cycle));
+        // agent-qa -headless: mix in larger batches when SPU IRQ is off; keep NSSIZE cadence while IRQ is armed.
+        if (m_headless) {
+            const uint64_t batch = ((spuCtrl | m_ctrlShadow) & ControlFlags::IRQEnable) ? NSSIZE : 512;
+            if (sampleAfter(cycle) >= m_mixPos + batch) mixTo(sampleAfter(cycle));
+        }
     }
 
     // Embedding. A host that mixes on its own thread opens the SPU with openSynchronous()
@@ -254,6 +257,9 @@ class impl final : public SPUInterface {
     void MainThread();
     // Mixes n (1..NSSIZE) samples starting at m_mixPos and appends them to the output buffer.
     void mixChunk(int n);
+    // agent-qa -headless: advances voice cursors, ENDX, ADSR, volume, capture ring & IRQs without mixing audio.
+    void mixChunkHeadless(int n, bool hasFMod);
+    void synthesizeVoiceHeadless(int ch, SPUCHAN *voice, int n);
     // Reads the voice's two mode flags once and calls the matching
     // synthesizeVoice instantiation. This is the only place the runtime flags
     // are turned into compile-time axes.
@@ -263,7 +269,7 @@ class impl final : public SPUInterface {
     // Decodes the next ADPCM block for a voice, together with the IRQ check and the
     // loop/stop flag handling that hang off the block boundary. Returns false when the
     // voice has run past the end of its sample and must stop being synthesized.
-    bool decodeNextBlock(int ch, SPUCHAN *voice);
+    bool decodeNextBlock(int ch, SPUCHAN *voice, bool skipDecode = false);
     void triggerIrq();
     void walkSilentVoice(int ch, SPUCHAN *voice, int n);
     void captureVoiceSilence(int ch, int32_t &capVoice1Index, int32_t &capVoice3Index, int fromSample, int n);

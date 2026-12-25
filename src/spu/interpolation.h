@@ -76,9 +76,34 @@ class Interpolator {
     static constexpr int32_t kUnity = 0x10000;
     bool owesSample() const { return m_spos >= kUnity; }
     void tookSample() { m_spos -= kUnity; }
+    void tookSamples(int count) { m_spos -= count * kUnity; }
     void advance() { m_spos += m_sinc; }
     void setStep(int32_t step) { m_sinc = step ? step : 1; }
     int32_t step() const { return m_sinc; }
+    int32_t pos() const { return m_spos; }
+    // agent-qa: advance n output samples with fixed step m_sinc and return total source samples consumed.
+    int consumeCount(int n) {
+        if (n <= 0) return 0;
+        if (m_spos < 0 || m_sinc < 0) {
+            int taken = 0;
+            for (int i = 0; i < n; i++) {
+                while (m_spos >= kUnity) {
+                    m_spos -= kUnity;
+                    taken++;
+                }
+                m_spos += m_sinc;
+            }
+            return taken;
+        }
+        const int64_t endBeforeLast = static_cast<int64_t>(m_spos) + static_cast<int64_t>(m_sinc) * (n - 1);
+        if (endBeforeLast < kUnity) {
+            m_spos = static_cast<int32_t>(endBeforeLast + m_sinc);
+            return 0;
+        }
+        const int count = static_cast<int>(endBeforeLast / kUnity);
+        m_spos = static_cast<int32_t>((endBeforeLast % kUnity) + m_sinc);
+        return count;
+    }
 
     // The noise generator substitutes its own level for the decoded sample. The
     // no/simple modes read their input from the current-sample slot, so it has to

@@ -131,10 +131,19 @@ class AdpcmDecoder {
     // the block and the block's flag byte, which the caller needs for its IRQ check
     // and loop handling.
     DecodeResult decodeBlock(uint8_t *block);
+    // agent-qa: advance past a 16-byte block reading only its flag byte (no 28-sample PCM decode).
+    DecodeResult skipBlock(uint8_t *block) {
+        m_block = block;
+        const int flags = block[1];
+        m_pos = 0;
+        return {block + 16, flags};
+    }
 
     static constexpr int kSamplesPerBlock = 28;
     bool bufferExhausted() const { return m_pos >= kSamplesPerBlock; }
+    int remaining() const { return kSamplesPerBlock - m_pos; }
     int32_t takeSample() { return m_samples[m_pos++]; }
+    void skipSamples(int count) { m_pos += count; }
     // Key-on leaves the buffer empty so the first sample forces a decode.
     void emptyBuffer() {
         m_pos = kSamplesPerBlock;

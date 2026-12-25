@@ -1151,7 +1151,7 @@ class CDRomImpl final : public PCSX::CDRom {
         if (m_xaEnded) return;
         if (m_subheaderFilter && ((subHeader[0] != m_filterFile) || (subHeader[1] != m_filterChannel))) return;
         if (subHeader[1] == 0xff) return;
-        if (xa_decode_sector(&m_xa, subHeader, m_xaFirstSector) == 0) {
+        if (!PCSX::g_emulator->m_spu->isHeadless() && xa_decode_sector(&m_xa, subHeader, m_xaFirstSector) == 0) {
             m_xaFirstSector = false;
             if (!m_muted && !m_adpcmMuted) {
                 // Mono feeds the same sample to both matrix inputs (SCPH-9002: L gets ATV0+ATV3,
@@ -1207,24 +1207,29 @@ class CDRomImpl final : public PCSX::CDRom {
             }
         }
 
+        const bool headless = PCSX::g_emulator->m_spu->isHeadless();
+        // The peak's L/R flag toggles on every SubQ read, i.e. every sector.
+        m_peakFlag = !m_peakFlag;
+        const uint32_t elapsed = PCSX::g_emulator->m_cpu->m_regs.cycle - m_playStartCycle;
+        const bool settled = elapsed >= PCSX::psxRegisters::durationToCycles(750ms);
+        const bool wantReport = m_report && haveQ && settled && (PCSX::IEC60908b::btoi(locP[7]) % 10) == 0;
+
         int16_t samples[PCSX::IEC60908b::FRAMESIZE_RAW / 2];
-        m_iso->readCDDA(m_currentPosition, reinterpret_cast<uint8_t *>(samples));
+        if (!headless || wantReport) {
+            m_iso->readCDDA(m_currentPosition, reinterpret_cast<uint8_t *>(samples));
+        }
         PCSX::g_emulator->m_cdromLogger->recordAccess(m_currentPosition.toLBA(), PCSX::CDRomLogger::AccessType::Data,
                                                       PCSX::g_emulator->m_cpu->m_regs.cycle);
-        if (!m_muted) {
+        if (!m_muted && !headless) {
             int16_t out[std::size(samples)];
             memcpy(out, samples, sizeof(out));
             attenuateCDDA(out, std::size(out) / 2);
             PCSX::g_emulator->m_spu->playCDDAchannel(out, sizeof(out));
         }
 
-        // The peak's L/R flag toggles on every SubQ read, i.e. every sector.
-        m_peakFlag = !m_peakFlag;
-        const uint32_t elapsed = PCSX::g_emulator->m_cpu->m_regs.cycle - m_playStartCycle;
-        const bool settled = elapsed >= PCSX::psxRegisters::durationToCycles(750ms);
-        if (m_report && haveQ && settled) {
+        if (wantReport) {
             uint8_t frame = PCSX::IEC60908b::btoi(locP[7]);
-            if ((frame % 10) == 0) {
+            {
                 unsigned peak = 0;
                 for (unsigned i = m_peakFlag ? 1 : 0; i < std::size(samples); i += 2) {
                     int s = samples[i];

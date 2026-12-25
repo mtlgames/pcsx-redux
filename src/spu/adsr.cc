@@ -237,3 +237,64 @@ int PCSX::SPU::AdsrEnvelope::step(bool stopRequested, bool &channelOn, uint64_t 
 
     return 0;
 }
+
+void PCSX::SPU::AdsrEnvelope::stepBatch(bool stopRequested, bool &channelOn, uint64_t sample, int count) {
+    if (count <= 0) return;
+    if (stopRequested) {
+        m_adsrx.get<exState>().value = ADSRState::Release;
+    }
+    const uint64_t end = sample + static_cast<uint64_t>(count);
+    while (sample < end && channelOn) {
+        const int state = m_adsrx.get<exState>().value;
+        int rateIndex = -1;
+        switch (state) {
+            case ADSRState::Attack: {
+                int r = m_adsrx.get<exAttackRate>().value;
+                if (r == kFrozenRate) return;
+                if (m_adsrx.get<exEnvelopeVol>().value >= kEnvelopeMax) {
+                    Attack(sample++);
+                    continue;
+                }
+                if (m_adsrx.get<exAttackModeExp>().value != 0 && m_adsrx.get<exEnvelopeVol>().value >= kExponentialKnee) {
+                    r = std::min(r + kExponentialKneeRateStep, kMaxRateIndex);
+                }
+                rateIndex = r;
+                break;
+            }
+            case ADSRState::Decay:
+                rateIndex = m_adsrx.get<exDecayRate>().value * kCoarseRateScale;
+                break;
+            case ADSRState::Sustain: {
+                int r = m_adsrx.get<exSustainRate>().value;
+                if (r == kFrozenRate) return;
+                if (m_adsrx.get<exSustainIncrease>().value != 0 && m_adsrx.get<exSustainModeExp>().value != 0 &&
+                    m_adsrx.get<exEnvelopeVol>().value >= kExponentialKnee) {
+                    r = std::min(r + kExponentialKneeRateStep, kMaxRateIndex);
+                }
+                rateIndex = r;
+                break;
+            }
+            case ADSRState::Release: {
+                const int r = m_adsrx.get<exReleaseRate>().value;
+                if (r == kFrozenCoarseRate) return;
+                if (m_adsrx.get<exEnvelopeVol>().value < 0) {
+                    Release(channelOn, sample++);
+                    continue;
+                }
+                rateIndex = r * kCoarseRateScale;
+                break;
+            }
+            default:
+                return;
+        }
+        const uint64_t period = EnvelopeTables::denominator.data[rateIndex];
+        if (period > 1) {
+            const uint64_t mask = period - 1;
+            const uint64_t target = period >> 1;
+            const uint64_t rem = (target - (sample + kStepCounterPhase)) & mask;
+            if (rem >= end - sample) return;
+            sample += rem;
+        }
+        step(false, channelOn, sample++);
+    }
+}
